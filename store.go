@@ -79,6 +79,13 @@ func (s *Store) Get(id string) (Snippet, bool) {
 	return Snippet{}, false
 }
 
+func (s *Store) Import(snips []Snippet) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data = append(s.data, snips...)
+	return s.save()
+}
+
 func (s *Store) Add(sn Snippet) (Snippet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"encoding/json"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,6 +36,10 @@ func main() {
 		err = cmdDelete(store, args)
 	case "tags":
 		err = cmdTags(store)
+	case "export":
+		err = cmdExport(store, args)
+	case "import":
+		err = cmdImport(store, args)
 	case "edit":
 		err = cmdEdit(store, args)
 	case "sync":
@@ -283,6 +288,48 @@ func cmdServe(store *Store, args []string) error {
 		r.Get("/api/search", func(w http.ResponseWriter, req *http.Request) {
 			gosta.JSON(w, 200, store.Search(gosta.Input(req, "q"), gosta.Input(req, "lang"), gosta.Input(req, "tag")))
 		})
+		// mutating API
+		r.Post("/api/snippets", func(w http.ResponseWriter, req *http.Request) {
+			var sn Snippet
+			if err := gosta.JSONBody(req, &sn); err != nil {
+				gosta.JSON(w, 400, map[string]string{"error": "invalid json"})
+				return
+			}
+			if strings.TrimSpace(sn.Title) == "" {
+				gosta.JSON(w, 422, map[string]string{"error": "title required"})
+				return
+			}
+			created, err := store.Add(sn)
+			if err != nil {
+				gosta.JSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+			gosta.JSON(w, 201, created)
+		})
+		r.Put("/api/snippets/{id}", func(w http.ResponseWriter, req *http.Request) {
+			id := gosta.Param(req, "id")
+			var in Snippet
+			_ = gosta.JSONBody(req, &in)
+			updated, err := store.Update(id, func(s *Snippet) {
+				if in.Title != "" { s.Title = in.Title }
+				if in.Content != "" { s.Content = in.Content }
+				if in.Language != "" { s.Language = in.Language }
+				if in.Tags != nil { s.Tags = in.Tags }
+			})
+			if err != nil {
+				gosta.JSON(w, 404, map[string]string{"error": err.Error()})
+				return
+			}
+			gosta.JSON(w, 200, updated)
+		})
+		r.Delete("/api/snippets/{id}", func(w http.ResponseWriter, req *http.Request) {
+			id := gosta.Param(req, "id")
+			if err := store.Delete(id); err != nil {
+				gosta.JSON(w, 404, map[string]string{"error": err.Error()})
+				return
+			}
+			gosta.JSON(w, 200, map[string]string{"deleted": id})
+		})
 	})
 	app.UseMiddleware(gosta.Recover())
 	app.UseMiddleware(gosta.LogRequests())
@@ -307,3 +354,36 @@ func dirOf(p string) string {
 
 func itoa(n int) string { return fmt.Sprintf("%d", n) }
 
+
+func cmdExport(store *Store, args []string) error {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	format := fs.String("format", "json", "json|md")
+	if err := fs.Parse(args); err != nil { return err }
+	snips := store.List()
+	if *format == "md" {
+		var sb strings.Builder
+		for _, sn := range snips {
+			sb.WriteString("# " + sn.Title + "\n\n")
+			if sn.Language != "" { sb.WriteString("```" + sn.Language + "\n") } else { sb.WriteString("```\n") }
+			sb.WriteString(sn.Content + "\n```\n\n")
+			if len(sn.Tags) > 0 { sb.WriteString("tags: " + strings.Join(sn.Tags, ", ") + "\n\n") }
+		}
+		fmt.Print(sb.String())
+		return nil
+	}
+	// json
+	out, _ := json.MarshalIndent(snips, "", "  ")
+	fmt.Println(string(out))
+	return nil
+}
+
+func cmdImport(store *Store, args []string) error {
+	if len(args) < 1 { return fmt.Errorf("missing file") }
+	b, err := os.ReadFile(args[0])
+	if err != nil { return err }
+	var snips []Snippet
+	if err := json.Unmarshal(b, &snips); err != nil { return err }
+	if err := store.Import(snips); err != nil { return err }
+	fmt.Println("imported", len(snips))
+	return nil
+}
