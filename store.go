@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,10 +31,15 @@ type Store struct {
 	mu   sync.RWMutex
 	path string
 	data []Snippet
+	key  []byte // if set, file is AES-GCM encrypted
 }
 
 func NewStore(path string) *Store {
 	s := &Store{path: path}
+	if k := os.Getenv("SNIPVAULT_KEY"); k != "" {
+		h := sha256.Sum256([]byte(k))
+		s.key = h[:]
+	}
 	s.load()
 	return s
 }
@@ -49,6 +58,9 @@ func (s *Store) load() {
 		s.data = nil
 		return
 	}
+	if len(s.key) > 0 {
+		if dec, err := decrypt(b, s.key); err == nil { b = dec } else { s.data = nil; return }
+	}
 	_ = json.Unmarshal(b, &s.data)
 }
 
@@ -57,6 +69,11 @@ func (s *Store) save() error {
 		return err
 	}
 	b, _ := json.MarshalIndent(s.data, "", "  ")
+	if len(s.key) > 0 {
+		enc, err := encrypt(b, s.key)
+		if err != nil { return err }
+		b = enc
+	}
 	return os.WriteFile(s.path, b, 0o644)
 }
 
@@ -213,4 +230,24 @@ func parseTags(s string) []string {
 		}
 	}
 	return out
+}
+
+func encrypt(plain, key []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil { return nil, err }
+	gcm, err := cipher.NewGCM(block)
+	if err != nil { return nil, err }
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil { return nil, err }
+	return gcm.Seal(nonce, nonce, plain, nil), nil
+}
+
+func decrypt(ciphertext, key []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil { return nil, err }
+	gcm, err := cipher.NewGCM(block)
+	if err != nil { return nil, err }
+	if len(ciphertext) < gcm.NonceSize() { return nil, fmt.Errorf("ciphertext too short") }
+	nonce, ct := ciphertext[:gcm.NonceSize()], ciphertext[gcm.NonceSize():]
+	return gcm.Open(nil, nonce, ct, nil)
 }

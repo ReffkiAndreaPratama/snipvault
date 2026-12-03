@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"strings"
 	"path/filepath"
 	"testing"
 )
@@ -70,3 +72,20 @@ func TestImport(t *testing.T) {
 		t.Fatal("import")
 	}
 }
+
+func TestEncryptedStorage(t *testing.T) {
+	t.Setenv("SNIPVAULT_KEY", "my-secret-key")
+	dir := t.TempDir()
+	path := dir + "/snippets.json"
+	s := NewStore(path)
+	if _, err := s.Add(Snippet{Title: "secret", Content: "classified"}); err != nil { t.Fatal(err) }
+	// file should not contain plaintext
+	raw, _ := readFile(path)
+	if contains(string(raw), "classified") { t.Fatal("plaintext leaked in encrypted file") }
+	// reopen decrypts
+	s2 := NewStore(path)
+	if len(s2.List()) != 1 || s2.List()[0].Content != "classified" { t.Fatal("decrypt reopen") }
+}
+
+func readFile(p string) ([]byte, error) { return os.ReadFile(p) }
+func contains(s, sub string) bool { return strings.Contains(s, sub) }
