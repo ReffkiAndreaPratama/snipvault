@@ -322,6 +322,31 @@ func cmdServe(store *Store, args []string) error {
 			}
 			gosta.JSON(w, 200, updated)
 		})
+		// web edit form
+		r.Get("/edit/{id}", func(w http.ResponseWriter, req *http.Request) {
+			id := gosta.Param(req, "id")
+			sn, ok := store.Get(id)
+			if !ok { gosta.HTML(w, 404, "not found"); return }
+			var sb strings.Builder
+			sb.WriteString("<form method=\"POST\" action=\"/edit/" + gosta.EscapeHTML(id) + "\">")
+			sb.WriteString("<input name=\"title\" value=\"" + gosta.EscapeHTML(sn.Title) + "\"><br>")
+			sb.WriteString("<input name=\"lang\" value=\"" + gosta.EscapeHTML(sn.Language) + "\"><br>")
+			sb.WriteString("<input name=\"tags\" value=\"" + gosta.EscapeHTML(strings.Join(sn.Tags, ",")) + "\"><br>")
+			sb.WriteString("<textarea name=\"content\" rows=\"10\" cols=\"60\">" + gosta.EscapeHTML(sn.Content) + "</textarea><br>")
+			sb.WriteString("<button>save</button></form>")
+			gosta.HTML(w, 200, sb.String())
+		})
+		r.Post("/edit/{id}", func(w http.ResponseWriter, req *http.Request) {
+			id := gosta.Param(req, "id")
+			_, err := store.Update(id, func(s *Snippet) {
+				if t := gosta.Input(req, "title"); t != "" { s.Title = t }
+				s.Language = gosta.Input(req, "lang")
+				s.Tags = parseTags(gosta.Input(req, "tags"))
+				s.Content = gosta.Input(req, "content")
+			})
+			if err != nil { gosta.HTML(w, 404, "not found"); return }
+			gosta.Redirect(w, "/edit/"+id)
+		})
 		r.Delete("/api/snippets/{id}", func(w http.ResponseWriter, req *http.Request) {
 			id := gosta.Param(req, "id")
 			if err := store.Delete(id); err != nil {
